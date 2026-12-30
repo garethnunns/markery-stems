@@ -5,6 +5,7 @@ final class Song {
     private let reader: AVAssetReader
     private let output: AVAssetReaderTrackOutput
     private var waiting: [Float] = []
+    private var given = 0
     /// In samples, going by what the file says.
     let length: Int
 
@@ -39,7 +40,13 @@ final class Song {
             guard status == noErr else { throw SplitError.unreadable }
         }
         if reader.status == .failed { throw reader.error ?? SplitError.unreadable }
+        // Changing the rate can lose a few samples at the end.
+        let lost = length - given - waiting.count / 2
+        if waiting.count < count * 2, lost > 0, lost < 4_410 {
+            waiting.append(contentsOf: repeatElement(0, count: lost * 2))
+        }
         let got = min(count, waiting.count / 2)
+        given += got
         let channels = (0..<2).map { channel in (0..<got).map { waiting[$0 * 2 + channel] } }
         waiting.removeFirst(got * 2)
         return channels

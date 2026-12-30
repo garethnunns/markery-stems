@@ -10,6 +10,42 @@ public enum SplitError: Error {
     case missingModel(String)
 }
 
+/// One stem of a song that has been split.
+public struct SplitStem: Sendable {
+    public let stem: Stem
+    /// A WAV, as long as the song.
+    public let file: URL
+    /// Its loudest moment, in decibels against the song's.
+    public let loudest: Double
+
+    /// Whether the song hasn't really got one: what's in it is only what was
+    /// left over from the others. Ones that are there have been 33 dB down or
+    /// louder, and ones that aren't 51 dB or quieter.
+    public var isEmpty: Bool { loudest < -40 }
+}
+
+/// The loudest 0.4 seconds of some sound, as it goes by.
+private struct Loudness {
+    private var recent = [Float](repeating: 0, count: 4)
+    private var sum: Float = 0
+    private var count = 0
+    private(set) var most: Float = 0
+
+    mutating func add(_ left: Float, _ right: Float) {
+        sum += left * left + right * right
+        count += 1
+        guard count == 4_410 else { return }
+        recent.removeFirst()
+        recent.append(sum)
+        most = max(most, recent.reduce(0, +))
+        (sum, count) = (0, 0)
+    }
+
+    func decibels(against other: Loudness) -> Double {
+        10 * log10(Double(most + 1e-9) / Double(other.most + 1e-9))
+    }
+}
+
 /// Splits songs into stems, one song at a time. Nothing leaves the Mac.
 public actor Splitter {
     private let spectrum = Spectrum()
@@ -40,20 +76,17 @@ public actor Splitter {
     }
 
     /// Writes a WAV for each stem into `folder`, as long as the song and named
-    /// after the stem's model, and answers where they are. `progress` goes from
-    /// 0 to 1. If it's cancelled or fails, what it had written is removed.
+    /// after the stem's model. `progress` goes from 0 to 1. If it's cancelled or fails, what it had written is removed.
     public func split(
         _ song: URL, into folder: URL, progress: @Sendable (Double) -> Void = { _ in }
-    ) async throws -> [Stem: URL] {
+    ) async throws -> [SplitStem] {
         let source = try await Song(song)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let places = Dictionary(
-            uniqueKeysWithValues: heads.map { ($0.stem, folder.appending(path: "\($0.stem.rawValue).wav")) })
         var written: [URL] = []
         do {
             var files: [AVAudioFile] = []
             for (stem, _) in heads {
-                let place = places[stem]!
+                let place = folder.appending(path: "\(stem.rawValue).wav")
                 // Whole numbers would flatten the peaks, which can be louder
                 // than the song's own.
                 files.append(
@@ -65,17 +98,19 @@ public actor Splitter {
                         ], commonFormat: .pcmFormatFloat32, interleaved: false))
                 written.append(place)
             }
-            try run(source, into: files, progress)
+            let loudest = try run(source, into: files, progress)
+            return zip(heads, zip(written, loudest)).map { head, made in
+                SplitStem(stem: head.stem, file: made.0, loudest: made.1)
+            }
         } catch {
             for place in written { try? FileManager.default.removeItem(at: place) }
             throw error
         }
-        return places
     }
 
     /// Pieces overlap by half, fading from one to the next, as the model does
     /// worse at the ends of what it's given.
-    private func run(_ source: Song, into files: [AVAudioFile], _ progress: (Double) -> Void) throws {
+    private func run(_ source: Song, into files: [AVAudioFile], _ progress: (Double) -> Void) throws -> [Double] {
         let (piece, step) = (Spectrum.samples, Spectrum.samples / 2)
         let fade = (0..<step).map { Float(0.5 - 0.5 * cos(Double.pi * Double($0) / Double(step))) }
         let silence = [Float](repeating: 0, count: step)
@@ -84,11 +119,14 @@ public actor Splitter {
         var tails = [[[Float]]](repeating: [silence, silence], count: files.count)
         var (read, done) = (0, 0)
         var isFirst = true
+        var song = Loudness()
+        var loudness = [Loudness](repeating: Loudness(), count: files.count)
         var hasEnded = false
         while true {
             try Task.checkCancellation()
             let more = hasEnded ? [[], []] : try source.next(step)
             read += more[0].count
+            for at in more[0].indices { song.add(more[0][at], more[1][at]) }
             hasEnded = more[0].count < step
             for channel in 0..<2 { sound[channel] += more[channel] + silence.dropFirst(more[channel].count) }
             try autoreleasepool {
@@ -109,10 +147,10 @@ public actor Splitter {
                     guard let array = answer.featureValue(for: "mask")?.multiArrayValue else {
                         throw SplitError.missingModel(heads[place].stem.rawValue)
                     }
-                    let stem = spectrum.backward(seen, mask: MLShapedArray<Float16>(array).scalars)
+                    let stem = spectrum.backward(seen, mask: Self.numbers(in: array))
                     if !isFirst {
                         let count = min(step, read - done)
-                        try write(count, to: files[place]) { channel, at in
+                        try write(count, to: files[place], &loudness[place]) { channel, at in
                             tails[place][channel][at] * (1 - fade[at]) + stem[channel][at] * fade[at]
                         }
                     }
@@ -126,15 +164,35 @@ public actor Splitter {
             if hasEnded, done >= read { break }
         }
         progress(1)
+        return loudness.map { $0.decibels(against: song) }
     }
 
-    private func write(_ count: Int, to file: AVAudioFile, _ value: (_ channel: Int, _ at: Int) -> Float) throws {
+    /// A row at a time, as rows can have gaps between them. `MLShapedArray`
+    /// takes them out one number at a time, which takes longer than the model.
+    private static func numbers(in mask: MLMultiArray) -> [Float16] {
+        let (frames, width) = (Spectrum.frames, Spectrum.width)
+        let row = mask.strides[1].intValue
+        return [Float16](unsafeUninitializedCapacity: frames * width) { out, count in
+            mask.withUnsafeBufferPointer(ofType: Float16.self) { from in
+                for frame in 0..<frames {
+                    (out.baseAddress! + frame * width).initialize(
+                        from: from.baseAddress! + frame * row, count: width)
+                }
+            }
+            count = frames * width
+        }
+    }
+
+    private func write(
+        _ count: Int, to file: AVAudioFile, _ loudness: inout Loudness, _ value: (_ channel: Int, _ at: Int) -> Float
+    ) throws {
         guard count > 0,
             let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(count)),
             let channels = buffer.floatChannelData
         else { return }
         buffer.frameLength = AVAudioFrameCount(count)
         for channel in 0..<2 { for at in 0..<count { channels[channel][at] = value(channel, at) } }
+        for at in 0..<count { loudness.add(channels[0][at], channels[1][at]) }
         try file.write(from: buffer)
     }
 }

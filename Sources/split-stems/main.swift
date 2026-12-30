@@ -26,11 +26,14 @@ do {
     let splitter = try await Splitter(models: URL(filePath: models), stems: stems)
     print("Loaded in \((clock.now - start).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")
     let began = clock.now
-    _ = try await splitter.split(URL(filePath: words[0]), into: URL(filePath: words[1])) {
+    let made = try await splitter.split(URL(filePath: words[0]), into: URL(filePath: words[1])) {
         print("\r\(Int($0 * 100))%", terminator: "")
         fflush(stdout)
     }
     print("\nSplit in \((clock.now - began).formatted(.units(allowed: [.seconds], fractionalPart: .show(length: 1))))")
+    for one in made {
+        print("\(one.stem.rawValue): \(Int(one.loudest.rounded())) dB\(one.isEmpty ? ", empty" : "")")
+    }
 } catch {
     stop("\(error)")
 }

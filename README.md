@@ -4,7 +4,12 @@ Splits a song into stems on a Mac, with Core ML: drums, kick, snare, hats, toms,
 
 It converts [MVSEP's 53-stem BS Roformer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) to Core ML. It's for [Markery](https://markery.app), and works without it.
 
-So far there's only the conversion. A Swift package to run the models comes next.
+```swift
+let splitter = try await Splitter(models: folder, stems: [.kick, .bass, .vocals])
+for made in try await splitter.split(song, into: out) where !made.isEmpty { print(made.stem, made.file) }
+```
+
+A stem the song hasn't got is still written, but says it's empty. There's a command line tool too: `swift run -c release split-stems song.wav out`.
 
 ## Speed
 
@@ -13,7 +18,7 @@ On an M1 Max with 32 GB, using the GPU:
 | | |
 | --- | --- |
 | 10 seconds of song | 0.65 s, and about 0.02 s for each stem |
-| A minute of song into 14 stems, pieces overlapping by half | 13 s |
+| A minute of song into 14 stems, pieces overlapping by half | 17 s |
 | Memory | about 1 GB |
 | Size | 51 MB, and 24 MB for each stem |
 
@@ -21,7 +26,7 @@ The first piece takes a few seconds longer. The sound is within -58 dB of the or
 
 ## Making the models
 
-This needs Python 3.12, and macOS 15 or later to run what it makes.
+The models aren't in the repository. Making them needs Python 3.12, and running them macOS 15 or later on Apple silicon.
 
 ```
 python3.12 -m venv .venv
