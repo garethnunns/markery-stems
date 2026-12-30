@@ -20,13 +20,17 @@ On an M1 Max with 32 GB, using the GPU:
 | 10 seconds of song | 0.65 s, and about 0.02 s for each stem |
 | A minute of song into 14 stems, pieces overlapping by half | 17 s |
 | Memory | about 1 GB |
-| Size | 51 MB, and 24 MB for each stem |
+| Size | 26 MB, and 12 MB for each stem |
 
-The first piece takes a few seconds longer. The sound is within -58 dB of the original model's, for the four stems measured.
+The first piece takes a few seconds longer.
 
-## Making the models
+The models' weights are 8-bit. On a minute of one song that puts each stem 33 to 43 dB above the difference from 16-bit ones, which are within -58 dB of the original model for the four measured. `--full` makes 16-bit ones, at twice the size.
 
-The models aren't in the repository. Making them needs Python 3.12, and running them macOS 15 or later on Apple silicon.
+## The models
+
+They're too big for the repository, so they're with [the releases](https://github.com/garethnunns/markery-stems/releases), ready to use. They need macOS 15 or later on Apple silicon.
+
+To make them yourself, with Python 3.12:
 
 ```
 python3.12 -m venv .venv
@@ -34,7 +38,7 @@ python3.12 -m venv .venv
 .venv/bin/python convert/convert.py <checkpoint.ckpt> <config.yaml> models
 ```
 
-The checkpoint (1.4 GB) and its config are in the release linked above. `--stems kick snare` makes only those.
+The checkpoint (1.4 GB) and its config are in MVSEP's release, linked at the top. `--stems kick snare` makes only those.
 
 ## Using them
 

@@ -10,6 +10,7 @@ import hashlib
 from pathlib import Path
 
 import coremltools as ct
+import coremltools.optimize.coreml as smaller
 import numpy as np
 import torch
 import yaml
@@ -31,7 +32,7 @@ def names(config):
     return yaml.load(Path(config).read_text(), Loader)["training"]["instruments"]
 
 
-def convert(net, example, input_name, output_name, path):
+def convert(net, example, input_name, output_name, path, is_full):
     with torch.inference_mode():
         traced = torch.jit.trace(net, example)
     made = ct.convert(
@@ -39,6 +40,11 @@ def convert(net, example, input_name, output_name, path):
         outputs=[ct.TensorType(output_name, dtype=np.float16)], compute_precision=ct.precision.FLOAT16,
         minimum_deployment_target=ct.target.macOS15, compute_units=ct.ComputeUnit.CPU_AND_GPU,
         skip_model_load=True)
+    if not is_full:
+        made = smaller.linear_quantize_weights(
+            made, smaller.OptimizationConfig(
+                global_config=smaller.OpLinearQuantizerConfig(
+                    mode="linear_symmetric", dtype="int8", granularity="per_channel", weight_threshold=2048)))
     made.author = "Roman Solovyev (MVSEP), converted to Core ML for Markery"
     made.license = "MIT"
     made.save(str(path))
@@ -51,6 +57,7 @@ def main():
     parser.add_argument("config", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--stems", nargs="*", default=STEMS)
+    parser.add_argument("--full", action="store_true", help="16-bit weights rather than 8, so twice the size")
     options = parser.parse_args()
     with open(options.checkpoint, "rb") as file:
         if hashlib.file_digest(file, "sha256").hexdigest() != SHA256:
@@ -65,11 +72,12 @@ def main():
     options.out.mkdir(parents=True, exist_ok=True)
     convert(
         model.load_trunk(state, FRAMES), torch.zeros(1, FRAMES, sum(model.WIDTHS)), "spectrum", "features",
-        options.out / "Trunk.mlpackage")
+        options.out / "Trunk.mlpackage", options.full)
     for stem in options.stems:
         convert(
             model.load_head(state, order.index(stem), FRAMES),
-            torch.zeros(len(model.BANDS), FRAMES, model.DIM), "features", "mask", options.out / f"{stem}.mlpackage")
+            torch.zeros(len(model.BANDS), FRAMES, model.DIM), "features", "mask", options.out / f"{stem}.mlpackage",
+            options.full)
 
 
 if __name__ == "__main__":

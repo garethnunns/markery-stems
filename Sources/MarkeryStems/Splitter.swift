@@ -18,6 +18,10 @@ public struct SplitStem: Sendable {
     /// Its loudest moment, in decibels against the song's.
     public let loudest: Double
 
+    public init(stem: Stem, file: URL, loudest: Double) {
+        (self.stem, self.file, self.loudest) = (stem, file, loudest)
+    }
+
     /// Whether the song hasn't really got one: what's in it is only what was
     /// left over from the others. Ones that are there have been 33 dB down or
     /// louder, and ones that aren't 51 dB or quieter.
