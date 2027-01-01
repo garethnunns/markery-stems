@@ -1,6 +1,6 @@
 # markery-stems
 
-Splits a song into stems on a Mac, with Core ML: drums, kick, snare, hats, toms, percussion, bass, guitar, piano, keys, synth and vocals (all, lead and backing). Nothing is uploaded.
+Splits a song into stems on a Mac, with Core ML: drums, kick, snare, hats, toms, percussion, bass, guitar, piano, keys, synth and vocals (all, lead and backing). `other` is what's left of the song without the ones you ask for, so they add up to it. Nothing is uploaded.
 
 It converts [MVSEP's 53-stem BS Roformer](https://github.com/ZFTurbo/Music-Source-Separation-Training/releases/tag/v1.0.21) to Core ML. It's for [Markery](https://markery.app), and works without it.
 

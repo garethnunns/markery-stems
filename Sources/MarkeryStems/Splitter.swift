@@ -55,14 +55,23 @@ public actor Splitter {
     private let spectrum = Spectrum()
     private let trunk: MLModel
     private let heads: [(stem: Stem, model: MLModel)]
+    /// All that are written: the heads', then what's left if it's wanted.
+    private let stems: [Stem]
+    /// Which heads are taken away to leave `other`. One that's part of another
+    /// would go twice.
+    private let taken: [Bool]
 
     /// `models` is the folder with `Trunk` and a model for each stem, as
     /// `.mlmodelc`, or as `.mlpackage`, which takes longer.
     public init(models: URL, stems: [Stem]) async throws {
         trunk = try await Self.load("Trunk", from: models)
         var heads: [(Stem, MLModel)] = []
-        for stem in stems { heads.append((stem, try await Self.load(stem.rawValue, from: models))) }
+        for stem in stems where stem != .other {
+            heads.append((stem, try await Self.load(stem.rawValue, from: models)))
+        }
         self.heads = heads
+        self.stems = heads.map(\.0) + (stems.contains(.other) ? [.other] : [])
+        taken = heads.map { head in !heads.contains { $0.0 == head.0.whole } }
     }
 
     private static func load(_ name: String, from folder: URL) async throws -> MLModel {
@@ -89,7 +98,7 @@ public actor Splitter {
         var written: [URL] = []
         do {
             var files: [AVAudioFile] = []
-            for (stem, _) in heads {
+            for stem in stems {
                 let place = folder.appending(path: "\(stem.rawValue).wav")
                 // Whole numbers would flatten the peaks, which can be louder
                 // than the song's own.
@@ -103,8 +112,8 @@ public actor Splitter {
                 written.append(place)
             }
             let loudest = try run(source, into: files, progress)
-            return zip(heads, zip(written, loudest)).map { head, made in
-                SplitStem(stem: head.stem, file: made.0, loudest: made.1)
+            return zip(stems, zip(written, loudest)).map { stem, made in
+                SplitStem(stem: stem, file: made.0, loudest: made.1)
             }
         } catch {
             for place in written { try? FileManager.default.removeItem(at: place) }
@@ -146,12 +155,20 @@ public actor Splitter {
                 }
                 // its answer is just what the stems' models ask for
                 let features = try trunk.prediction(from: MLDictionaryFeatureProvider(dictionary: ["spectrum": input]))
-                for place in heads.indices {
-                    let answer = try heads[place].model.prediction(from: features)
-                    guard let array = answer.featureValue(for: "mask")?.multiArrayValue else {
-                        throw SplitError.missingModel(heads[place].stem.rawValue)
+                var left = stems.last == .other ? Spectrum.everything : []
+                for place in stems.indices {
+                    let mask: [Float16]
+                    if place < heads.count {
+                        let answer = try heads[place].model.prediction(from: features)
+                        guard let array = answer.featureValue(for: "mask")?.multiArrayValue else {
+                            throw SplitError.missingModel(heads[place].stem.rawValue)
+                        }
+                        mask = Self.numbers(in: array)
+                        if !left.isEmpty, taken[place] { for at in left.indices { left[at] -= mask[at] } }
+                    } else {
+                        mask = left
                     }
-                    let stem = spectrum.backward(seen, mask: Self.numbers(in: array))
+                    let stem = spectrum.backward(seen, mask: mask)
                     if !isFirst {
                         let count = min(step, read - done)
                         try write(count, to: files[place], &loudness[place]) { channel, at in

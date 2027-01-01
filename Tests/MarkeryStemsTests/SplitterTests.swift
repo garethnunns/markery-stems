@@ -31,8 +31,7 @@ private func write(_ seconds: Double, rate: Double, to url: URL) throws {
     let seen = spectrum.forward(sound)
     #expect(seen.count == Spectrum.frames * Spectrum.width)
     // a mask of ones leaves it as it was
-    let ones = [Float16]((0..<seen.count).map { $0 % 2 == 0 ? 1 : 0 })
-    let back = spectrum.backward(seen, mask: ones)
+    let back = spectrum.backward(seen, mask: Spectrum.everything)
     for channel in 0..<2 {
         // the very ends lose what they had at 0 Hz
         let worst = zip(sound[channel], back[channel]).dropFirst(2_000).dropLast(2_000).map { abs($0 - $1) }.max()!
@@ -78,6 +77,21 @@ func aSongIsSplit() async throws {
     let stems = try await splitter.split(url, into: folder.appending(path: "out"))
     #expect(stems.map(\.stem) == [.bass, .vocals] && stems[0].loudest > stems[1].loudest)
     for made in stems { #expect(try AVAudioFile(forReading: made.file).length == 551_250) }
+
+    // what's left makes up the rest, and a part of another isn't taken twice
+    let all = try await Splitter(models: models, stems: [.other, .drums, .kick, .bass])
+        .split(url, into: folder.appending(path: "all"))
+    #expect(all.map(\.stem) == [.drums, .kick, .bass, .other])
+    func sound(_ url: URL) throws -> [Float] {
+        let file = try AVAudioFile(forReading: url)
+        let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length))!
+        try file.read(into: buffer)
+        return Array(UnsafeBufferPointer(start: buffer.floatChannelData![0], count: Int(buffer.frameLength)))
+    }
+    let song = try sound(url)
+    let parts = try all.filter { $0.stem != .kick }.map { try sound($0.file) }
+    let worst = (2_000..<540_000).map { at in abs(song[at] - parts.reduce(0) { $0 + $1[at] }) }.max()!
+    #expect(worst < 0.01)
 
     // stopped part way, it leaves nothing behind
     let stopped = folder.appending(path: "stopped")

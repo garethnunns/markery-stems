@@ -10,6 +10,9 @@ final class Spectrum {
     /// Ten seconds at 44.1 kHz.
     static let samples = 441_000
 
+    /// The mask that leaves all of it: ones, and no imaginary part.
+    static let everything = [Float16]((0..<frames * width).map { $0 % 2 == 0 ? 1 : 0 })
+
     private let setup: FFTSetup
     private let window: [Float]
     /// What the windows add up to, to divide by on the way back.
