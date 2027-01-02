@@ -11,6 +11,24 @@ for made in try await splitter.split(song, into: out) where !made.isEmpty { prin
 
 A stem the song hasn't got is still written, but says it's empty. There's a command line tool too: `swift run -c release split-stems song.wav out`.
 
+## Installing
+
+Add it to your `Package.swift`, or in Xcode with File > Add Package Dependencies:
+
+```swift
+.package(url: "https://github.com/garethnunns/markery-stems.git", from: "0.1.0")
+```
+
+Then add it to your target's dependencies:
+
+```swift
+.product(name: "MarkeryStems", package: "markery-stems")
+```
+
+Your package or app needs to be for macOS 15 or later.
+
+That doesn't include the models. Download `models.zip` from [the releases](https://github.com/garethnunns/markery-stems/releases), unzip it, and give `Splitter` the folder they're in.
+
 ## Speed
 
 On an M1 Max with 32 GB, using the GPU:
