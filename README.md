@@ -15,14 +15,12 @@ A stem the song hasn't got is still written, but says it's empty. There's a comm
 
 On an M1 Max with 32 GB, using the GPU:
 
-| | |
+| Task | Speed |
 | --- | --- |
 | 10 seconds of song | 0.65 s, and about 0.02 s for each stem |
 | A minute of song into 14 stems, pieces overlapping by half | 17 s |
-| Memory | about 1 GB |
-| Size | 26 MB, and 12 MB for each stem |
 
-The first piece takes a few seconds longer.
+The first piece takes a few seconds longer. It uses about 1 GB of memory, and the models take 26 MB on disk, with 12 MB more for each stem.
 
 The models' weights are 8-bit. On a minute of one song that puts each stem 33 to 43 dB above the difference from 16-bit ones, which are within -58 dB of the original model for the four measured. `--full` makes 16-bit ones, at twice the size.
 
